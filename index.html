@@ -54,6 +54,13 @@
         .record-row-item.dimmed{opacity:0.3}
         .record-row-item.highlighted{background:rgba(0,255,135,0.15);border-left:3px solid var(--accent)}
         .current-year-badge{color:var(--accent);font-size:0.7rem;margin-left:0.25rem}
+        .rule-badge{display:inline-block;margin-left:0.35rem;padding:0 0.3rem;border:1px solid var(--gold);border-radius:3px;color:var(--gold);font-family:'Barlow Condensed',sans-serif;font-size:0.65rem;font-weight:600;letter-spacing:0.04em;line-height:1.35;vertical-align:middle;cursor:help}
+        .rule-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem;margin-bottom:0.5rem}
+        .rule-item{background:var(--bg3);border:1px solid var(--border);border-left:3px solid var(--gold);border-radius:10px;padding:0.9rem 1.1rem}
+        .rule-item-title{font-family:Oswald,sans-serif;font-size:1.05rem;margin-bottom:0.15rem}
+        .rule-item-change{color:var(--gold);font-size:0.9rem;margin-bottom:0.35rem}
+        .rule-item-note{color:var(--text2);font-size:0.85rem}
+        .season-note{background:var(--bg3);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;padding:0.7rem 1rem;margin-bottom:1.25rem;color:var(--text2);font-size:0.9rem}
         .record-primary{font-weight:600}
         .record-secondary{font-size:0.7rem;color:var(--text3)}
         .record-value{font-family:'Oswald',sans-serif;font-weight:600;color:var(--accent)}
@@ -358,6 +365,32 @@
             });
         }
 
+        // League rule changes, newest first. The Home page lists these, and records from
+        // RULE_CHANGE_YEAR on get a 3WR marker because a third starting WR lifts team scores.
+        var RULE_CHANGE_YEAR = 2026;
+        var RULE_CHANGES = [{year: 2026, items: [
+            {title: 'Third starting WR', change: '2 WR → 3 WR',
+             note: 'Lineups go from 9 starters to 10, rosters from 18 spots to 19, and the draft from 16 rounds to 17. Bench and IR sizes did not change.'},
+            {title: 'FAAB waivers', change: 'Traditional waivers → FAAB',
+             note: 'Claims are now bids from a $100 season budget, with a $1 minimum bid. The 24-hour claim period did not change.'}
+        ]}];
+
+        function ruleBadge(y) {
+            if (parseInt(y, 10) < RULE_CHANGE_YEAR) return '';
+            return '<span class="rule-badge" title="Set with 3 starting WRs (' + RULE_CHANGE_YEAR
+                 + ' on), so it is not a like-for-like comparison with earlier seasons">3WR</span>';
+        }
+
+        function seasonComplete(s) {
+            return !!(s.season_status && s.season_status.is_complete);
+        }
+
+        // The season still being played, or null once the newest season has finished.
+        function seasonInProgress() {
+            var open = seasonList().filter(function(e) { return !seasonComplete(e.season); });
+            return open.length ? open[open.length-1] : null;
+        }
+
         // Collapse a sorted year list into "2020", "2020-2021", "2020, 2023-2025".
         function yearRangeLabel(years) {
             var out = [], start = years[0], prev = years[0];
@@ -448,10 +481,13 @@
                 return (s.regular_season_weeks || (s.settings && s.settings.regular_season_weeks)) + ' weeks';
             });
 
+            var knownByes = null;
             h += glanceItem('Playoffs', function(s) {
                 var n = s.playoff_teams || (s.settings && s.settings.playoff_teams);
                 if (!n) return null;
+                // An unfinished season has no bracket yet, so carry the last known bye count.
                 var byes = firstRoundByes(s);
+                if (byes == null) byes = knownByes; else knownByes = byes;
                 var len = (s.settings && s.settings.playoff_matchup_weeks) || 1;
                 return n + ' teams · ' + len + '-week rounds'
                      + (byes ? ' · top ' + byes + ' seeds get a bye' : '');
@@ -505,6 +541,11 @@
                 var st = s.settings; if (!st) return null;
                 var type = st.acquisition_type === 'WAIVERS_TRADITIONAL' ? 'Traditional waivers'
                          : esc((st.acquisition_type || '').replace(/_/g,' '));
+                // ESPN keeps the WAIVERS_TRADITIONAL type on FAAB leagues; the budget flag is what differs.
+                if (st.is_using_acquisition_budget) {
+                    type = 'FAAB · $' + st.acquisition_budget + ' budget'
+                         + (st.minimum_bid != null ? ' · $' + st.minimum_bid + ' minimum bid' : '');
+                }
                 return type + (st.waiver_hours ? ' · ' + st.waiver_hours + '-hour claim period' : '');
             });
 
@@ -517,6 +558,20 @@
             });
 
             h += '</div>';
+
+            /* ---- Rule changes ---- */
+            RULE_CHANGES.forEach(function(rc) {
+                h += '<div class="section-title" style="border-color:var(--gold)">📣 ' + rc.year + ' Rule Changes</div>';
+                h += '<div class="rule-list">';
+                rc.items.forEach(function(it) {
+                    h += '<div class="rule-item"><div class="rule-item-title">' + esc(it.title) + '</div>'
+                       + '<div class="rule-item-change">' + esc(it.change) + '</div>'
+                       + '<div class="rule-item-note">' + esc(it.note) + '</div></div>';
+                });
+                h += '</div>';
+                h += '<div class="table-note">Records set from ' + rc.year + ' on carry a ' + ruleBadge(rc.year)
+                   + ' marker in the Record Book, since a third starting WR lifts team scores.</div>';
+            });
 
             /* ---- Podiums ---- */
             h += '<div class="section-title" style="border-color:var(--gold)">🥇 Podium by Season</div>';
@@ -541,9 +596,13 @@
                 h += cell(order[0], 'g');
                 h += cell(order[1], 's');
                 h += cell(order[2], 'b');
-                h += '<td><span style="color:var(--danger);font-family:Oswald;font-weight:700">' + esc(last.display_name) + '</span>'
-                   + '<div style="font-size:0.75rem;color:var(--text3)">'
-                   + (last.name ? esc(last.name) + ' · ' : '') + last.wins + '-' + last.losses + '</div></td>';
+                if (!complete) {
+                    h += '<td style="color:var(--text3)">TBD</td>';
+                } else {
+                    h += '<td><span style="color:var(--danger);font-family:Oswald;font-weight:700">' + esc(last.display_name) + '</span>'
+                       + '<div style="font-size:0.75rem;color:var(--text3)">'
+                       + (last.name ? esc(last.name) + ' · ' : '') + last.wins + '-' + last.losses + '</div></td>';
+                }
                 h += '</tr>';
             });
             h += '</tbody></table></div></div>';
@@ -565,10 +624,16 @@
             var streaks = s.streaks || {top_win_streaks:[],top_loss_streaks:[]};
             var brackets = s.brackets || {};
             
-            var h = '<div class="grid" style="grid-template-columns:repeat(3,1fr)">';
+            var thruWeek = (s.season_status && s.season_status.current_week) || 0;
+            var h = '';
+            if (!champ) {
+                h += '<div class="season-note">⏳ ' + year + ' is in progress. Everything below is through Week ' + thruWeek
+                   + ', the last completed week.</div>';
+            }
+            h += '<div class="grid" style="grid-template-columns:repeat(3,1fr)">';
             h += '<div class="card award champ"><div class="award-icon">🏆</div><div class="award-title">Champion</div><div class="award-name">' + (champ ? champ.display_name : '?') + '</div><div class="award-record">' + (champ ? champ.wins+'-'+champ.losses : 'TBD') + '</div></div>';
-            h += '<div class="card award reg"><div class="award-icon">👑</div><div class="award-title">Regular Season</div><div class="award-name">' + reg.display_name + '</div><div class="award-record">' + reg.wins+'-'+reg.losses + '</div></div>';
-            h += '<div class="card award last"><div class="award-icon">🚽</div><div class="award-title">Last Place</div><div class="award-name">' + last.display_name + '</div><div class="award-record">' + last.wins+'-'+last.losses + '</div></div>';
+            h += '<div class="card award reg"><div class="award-icon">👑</div><div class="award-title">' + (champ ? 'Regular Season' : 'Current Leader') + '</div><div class="award-name">' + reg.display_name + '</div><div class="award-record">' + reg.wins+'-'+reg.losses + '</div></div>';
+            h += '<div class="card award last"><div class="award-icon">🚽</div><div class="award-title">' + (champ ? 'Last Place' : 'Currently Last') + '</div><div class="award-name">' + last.display_name + '</div><div class="award-record">' + last.wins+'-'+last.losses + '</div></div>';
             h += '</div>';
             
             // Playoff Bracket Section
@@ -586,14 +651,14 @@
             h += '</div></div></div>';
             
             // UPDATED: Added PA column to standings
-            h += '<div class="grid-2"><div class="card"><div class="card-header">Final Standings</div><div class="card-body" style="padding:0;overflow-x:auto"><table><thead><tr><th>#</th><th>Team</th><th>Record</th><th>PF</th><th>PA</th><th>Acc%</th><th>Lost*</th><th>🍺</th></tr></thead><tbody>';
+            h += '<div class="grid-2"><div class="card"><div class="card-header">' + (champ ? 'Final Standings' : 'Standings Through Week ' + thruWeek) + '</div><div class="card-body" style="padding:0;overflow-x:auto"><table><thead><tr><th>#</th><th>Team</th><th>Record</th><th>PF</th><th>PA</th><th>Acc%</th><th>Lost*</th><th>🍺</th></tr></thead><tbody>';
             sorted.forEach(function(t,i) {
                 var rc = i<3 ? ' r'+(i+1) : '';
                 var acc = t.lineup_accuracy || 0;
                 var lost = t.games_lost_to_lineup || 0;
                 var chugs = t.total_chugs || 0;
                 h += '<tr onclick="selectTeam('+t.id+')">';
-                h += '<td class="rank'+rc+'">' + (champ ? i+1 : '?') + '</td>';
+                h += '<td class="rank'+rc+'">' + (i+1) + '</td>';
                 h += '<td><strong>' + t.display_name + '</strong></td>';
                 h += '<td>' + t.wins + '-' + t.losses + '</td>';
                 h += '<td>' + t.points_for.toFixed(1) + '</td>';
@@ -911,7 +976,7 @@
                 seasonal.championship_games.forEach(function(g) {
                     var isCurrentYear = g.year == currentYear;
                     h += '<tr class="record-row-item" data-managers="' + g.champion + ',' + g.runner_up + '" data-year="' + g.year + '">';
-                    h += '<td style="font-family:Oswald;color:var(--gold)">' + g.year + (isCurrentYear ? ' <span style="font-size:0.7rem;color:var(--accent)">★</span>' : '') + '</td>';
+                    h += '<td style="font-family:Oswald;color:var(--gold)">' + g.year + (isCurrentYear ? ' <span style="font-size:0.7rem;color:var(--accent)">★</span>' : '') + ruleBadge(g.year) + '</td>';
                     h += '<td><strong class="manager-name">' + g.champion + '</strong></td>';
                     h += '<td class="manager-name">' + g.runner_up + '</td>';
                     h += '<td>' + g.champion_score.toFixed(1) + ' - ' + g.runner_up_score.toFixed(1) + '</td>';
@@ -921,36 +986,41 @@
             }
             
             h += '<div class="section-title" style="border-color:var(--gold)">🏅 Seasonal Records</div>';
+            h += '<div class="table-note">' + ruleBadge(RULE_CHANGE_YEAR) + ' Set with 3 starting WRs (' + RULE_CHANGE_YEAR
+               + ' on). Earlier seasons started 2 WRs, so these are not like-for-like. '
+               + '<span class="current-year-badge">★</span> Set in the most recent season.'
+               + (seasonInProgress() ? ' ' + seasonInProgress().year + ' counts through Week '
+                  + seasonInProgress().season.season_status.current_week + '.' : '') + '</div>';
             h += '<div class="records-grid">';
             
-            h += recordCardWithDesc('🔥', 'Highest Team Score', 'Highest single-week team score across all matchups', seasonal.highest_team_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')+' vs '+x.opponent}, function(x){return x.value.toFixed(1)}, false, currentYear);
+            h += recordCardWithDesc('🔥', 'Highest Team Score', 'Highest single-week team score across all matchups', seasonal.highest_team_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')+' vs '+x.opponent}, function(x){return x.value.toFixed(1)}, false, currentYear, true);
             h += recordCardWithDesc('⭐', 'Highest Player Score', 'Highest single-week score by an individual player', seasonal.highest_player_scores, function(x){return x.player+' ('+x.position+')'}, function(x){return x.manager+' • Wk '+x.week+', '+x.year}, function(x){return x.value.toFixed(1)}, false, currentYear);
-            h += recordCardWithDesc('🔥', 'Highest Playoff Score', 'Highest single-week team score in playoff games', seasonal.highest_playoff_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+' vs '+x.opponent}, function(x){return x.value.toFixed(1)}, false, currentYear);
-            h += recordCardWithDesc('📉', 'Lowest Team Score', 'Lowest single-week team score across all matchups', seasonal.lowest_team_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return x.value.toFixed(1)}, true, currentYear);
+            h += recordCardWithDesc('🔥', 'Highest Playoff Score', 'Highest single-week team score in playoff games', seasonal.highest_playoff_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+' vs '+x.opponent}, function(x){return x.value.toFixed(1)}, false, currentYear, true);
+            h += recordCardWithDesc('📉', 'Lowest Team Score', 'Lowest single-week team score across all matchups', seasonal.lowest_team_scores, function(x){return x.manager}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return x.value.toFixed(1)}, true, currentYear, true);
             h += recordCardWithDesc('🏆', 'Win Streaks', 'Longest consecutive wins in a single season', seasonal.win_streaks, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value+'W'}, false, currentYear);
             h += recordCardWithDesc('💀', 'Loss Streaks', 'Longest consecutive losses in a single season', seasonal.loss_streaks, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value+'L'}, true, currentYear);
-            h += recordCardWithDesc('🎯', 'Closest Matchups', 'Smallest margin of victory in a matchup', seasonal.closest_matchups, function(x){return x.winner+' def. '+x.loser}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return x.winner_score.toFixed(1)+'-'+x.loser_score.toFixed(1)+' ('+x.value.toFixed(1)+')'}, false, currentYear);
-            h += recordCardWithDesc('💥', 'Biggest Blowouts', 'Largest margin of victory in a matchup', seasonal.biggest_blowouts, function(x){return x.winner+' def. '+x.loser}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return '+'+x.value.toFixed(1)}, false, currentYear);
-            h += recordCardWithDesc('🎯', 'Best Lineup Accuracy', 'Highest percentage of optimal lineup decisions', seasonal.highest_accuracy, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value.toFixed(1)+'%'}, false, currentYear);
-            h += recordCardWithDesc('😬', 'Most Games Lost to Lineup', 'Games lost where optimal lineup would have won', seasonal.most_games_lost, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value}, true, currentYear);
-            h += recordCardWithDesc('🎯', 'Highest Points Against (Season)', 'Most points scored by opponents in a season', seasonal.highest_points_against, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value.toFixed(1)}, true, currentYear);
+            h += recordCardWithDesc('🎯', 'Closest Matchups', 'Smallest margin of victory in a matchup', seasonal.closest_matchups, function(x){return x.winner+' def. '+x.loser}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return x.winner_score.toFixed(1)+'-'+x.loser_score.toFixed(1)+' ('+x.value.toFixed(1)+')'}, false, currentYear, true);
+            h += recordCardWithDesc('💥', 'Biggest Blowouts', 'Largest margin of victory in a matchup', seasonal.biggest_blowouts, function(x){return x.winner+' def. '+x.loser}, function(x){return 'Wk '+x.week+', '+x.year+(x.type_label?' ('+x.type_label+')':'')}, function(x){return '+'+x.value.toFixed(1)}, false, currentYear, true);
+            h += recordCardWithDesc('🎯', 'Best Lineup Accuracy', 'Highest percentage of optimal lineup decisions', seasonal.highest_accuracy, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value.toFixed(1)+'%'}, false, currentYear, true);
+            h += recordCardWithDesc('😬', 'Most Games Lost to Lineup', 'Games lost where optimal lineup would have won', seasonal.most_games_lost, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value}, true, currentYear, true);
+            h += recordCardWithDesc('🎯', 'Highest Points Against (Season)', 'Most points scored by opponents in a season', seasonal.highest_points_against, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value.toFixed(1)}, true, currentYear, true);
             if (seasonal.most_chugs_season) {
-                h += recordCardWithDesc('🍺', 'Most Chugs (Season)', 'Most started skill players (QB/RB/WR/TE/FLEX) who scored 0 or fewer', seasonal.most_chugs_season, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value}, true, currentYear);
+                h += recordCardWithDesc('🍺', 'Most Chugs (Season)', 'Most started skill players (QB/RB/WR/TE/FLEX) who scored 0 or fewer', seasonal.most_chugs_season, function(x){return x.manager}, function(x){return x.year+' Season'}, function(x){return x.value}, true, currentYear, true);
             }
             // Best Seasons (Regular Season Points)
             if (seasonal.best_seasons) {
-                h += recordCardWithDesc('🚀', 'Best Season (Reg Pts)', 'Highest total points in regular season', seasonal.best_seasons, function(x){return x.manager}, function(x){var wk=(data.seasons[x.year]&&data.seasons[x.year].regular_season_weeks)||14;return x.year+' ('+x.record+') • '+(x.value/wk).toFixed(1)+' pts/wk'}, function(x){return x.value.toFixed(1)}, false, currentYear);
+                h += recordCardWithDesc('🚀', 'Best Season (Reg Pts)', 'Highest total points in regular season', seasonal.best_seasons, function(x){return x.manager}, function(x){var wk=(data.seasons[x.year]&&data.seasons[x.year].regular_season_weeks)||14;return x.year+' ('+x.record+') • '+(x.value/wk).toFixed(1)+' pts/wk'}, function(x){return x.value.toFixed(1)}, false, currentYear, true);
             }
             // Best Postseasons
             if (seasonal.best_postseasons) {
-                h += recordCardWithDesc('🏆', 'Best Postseason', 'Highest total points in postseason play', seasonal.best_postseasons, function(x){return x.manager}, function(x){return x.year+' • '+x.record+' ('+x.bracket+') • '+x.games+' games'}, function(x){return x.value.toFixed(1)}, false, currentYear);
+                h += recordCardWithDesc('🏆', 'Best Postseason', 'Highest total points in postseason play', seasonal.best_postseasons, function(x){return x.manager}, function(x){return x.year+' • '+x.record+' ('+x.bracket+') • '+x.games+' games'}, function(x){return x.value.toFixed(1)}, false, currentYear, true);
             }
             // Best/Worst Draft Picks
             if (seasonal.best_draft_picks && seasonal.best_draft_picks.length > 0) {
-                h += recordCardWithDesc('⭐', 'Best Individual Draft Picks', 'Highest FDS+ scores for individual draft selections', seasonal.best_draft_picks, function(x){return x.player_name+' ('+x.position+')'}, function(x){return x.manager+' • R'+x.round+' Pick '+x.pick_num+', '+x.year}, function(x){return '+'+(x.pick_score || 0).toFixed(1)}, false, currentYear);
+                h += recordCardWithDesc('⭐', 'Best Individual Draft Picks', 'Highest FDS+ scores for individual draft selections', seasonal.best_draft_picks, function(x){return x.player_name+' ('+x.position+')'}, function(x){return x.manager+' • R'+x.round+' Pick '+x.pick_num+', '+x.year}, function(x){return '+'+(x.pick_score || 0).toFixed(1)}, false, currentYear, true);
             }
             if (seasonal.worst_draft_picks && seasonal.worst_draft_picks.length > 0) {
-                h += recordCardWithDesc('💩', 'Worst Individual Draft Picks', 'Lowest FDS+ scores for individual draft selections', seasonal.worst_draft_picks, function(x){return x.player_name+' ('+x.position+')'}, function(x){return x.manager+' • R'+x.round+' Pick '+x.pick_num+', '+x.year}, function(x){return (x.pick_score || 0).toFixed(1)}, true, currentYear);
+                h += recordCardWithDesc('💩', 'Worst Individual Draft Picks', 'Lowest FDS+ scores for individual draft selections', seasonal.worst_draft_picks, function(x){return x.player_name+' ('+x.position+')'}, function(x){return x.manager+' • R'+x.round+' Pick '+x.pick_num+', '+x.year}, function(x){return (x.pick_score || 0).toFixed(1)}, true, currentYear, true);
             }
             h += '</div>';
             
@@ -1063,6 +1133,10 @@
             {key:'worst_drafts',            label:'📉 Worst Drafts', best:'low', tip:'Times finishing with the league\'s last ranked draft'}
         ];
 
+        // Career columns that add up scoring or starters, so they blend 2-WR and 3-WR seasons.
+        var RULE_IMPACTED_COLUMNS = ['total_points', 'total_points_against', 'reg_points', 'reg_points_against',
+                                     'postseason_points', 'postseason_points_against', 'avg_accuracy', 'games_lost', 'total_chugs'];
+
         var alltimeSort = {key: 'championships', dir: -1};
         var alltimeRows = [];
 
@@ -1082,13 +1156,16 @@
             h += '<div class="card"><div class="card-body sort-table-wrap" style="padding:0">';
             h += '<table class="sortable" id="alltimeTable"><thead><tr>';
             ALLTIME_COLUMNS.forEach(function(c, i) {
-                h += '<th data-col="' + i + '" title="' + esc(c.tip || c.label) + '">' + c.label + '<span class="arrow">↕</span></th>';
+                h += '<th data-col="' + i + '" title="' + esc(c.tip || c.label) + '">' + c.label
+                   + (RULE_IMPACTED_COLUMNS.indexOf(c.key) !== -1 ? ruleBadge(RULE_CHANGE_YEAR) : '')
+                   + '<span class="arrow">↕</span></th>';
             });
             h += '</tr></thead><tbody id="alltimeBody"></tbody></table>';
             h += '</div></div>';
             h += '<div class="table-note">Click any column heading to sort; click it again to reverse. '
                + 'Gold marks the league leader in that column. Overall and Career PF/PA cover every game played — '
-               + 'regular season, playoff bracket and consolation bracket. Playoffs W-L is the championship bracket only.</div>';
+               + 'regular season, playoff bracket and consolation bracket. Playoffs W-L is the championship bracket only. '
+               + ruleBadge(RULE_CHANGE_YEAR) + ' columns blend 2-WR seasons with 3-WR seasons from ' + RULE_CHANGE_YEAR + ' on.</div>';
             return h;
         }
 
@@ -1332,7 +1409,7 @@
             var totalGames = bio.weeks_played || (bio.total_wins + bio.total_losses);
 
             h += '<div style="font-family:Oswald;font-size:1.5rem;color:var(--accent)">' + bio.total_points.toFixed(1) + '</div>';
-            h += '<div style="font-size:0.8rem;color:var(--text2)">' + (bio.total_points / bio.years_in_league).toFixed(1) + ' pts/season</div>';
+            h += '<div style="font-size:0.8rem;color:var(--text2)">' + (bio.full_seasons ? bio.full_season_points / bio.full_seasons : 0).toFixed(1) + ' pts/season</div>';
             h += '<div style="font-size:0.75rem;color:var(--text3)">' + (totalGames > 0 ? (bio.total_points / totalGames).toFixed(1) : '0') + ' pts/week</div>';
             h += '</div></div>';
             
@@ -1340,7 +1417,7 @@
             h += '<div class="card"><div class="card-body" style="text-align:center">';
             h += '<div style="font-size:0.75rem;color:var(--text3);text-transform:uppercase">Career Points Against</div>';
             h += '<div style="font-family:Oswald;font-size:1.5rem;color:var(--danger)">' + (bio.total_points_against || 0).toFixed(1) + '</div>';
-            h += '<div style="font-size:0.8rem;color:var(--text2)">' + ((bio.total_points_against || 0) / bio.years_in_league).toFixed(1) + ' pts/season</div>';
+            h += '<div style="font-size:0.8rem;color:var(--text2)">' + (bio.full_seasons ? bio.full_season_points_against / bio.full_seasons : 0).toFixed(1) + ' pts/season</div>';
             h += '<div style="font-size:0.75rem;color:var(--text3)">' + (totalGames > 0 ? ((bio.total_points_against || 0) / totalGames).toFixed(1) : '0') + ' pts/week</div>';
             h += '</div></div>';
             
@@ -1425,7 +1502,7 @@
                 var medal = i === 0 ? '🥇' : (i === 1 ? '🥈' : '🥉');
                 h += '<div class="card"><div class="card-body" style="text-align:center">';
                 h += '<div style="font-size:1.5rem">' + medal + '</div>';
-                h += '<div style="font-family:Oswald;font-size:1.25rem;color:var(--gold)">' + s.year + '</div>';
+                h += '<div style="font-family:Oswald;font-size:1.25rem;color:var(--gold)">' + s.year + ruleBadge(s.year) + '</div>';
                 h += '<div style="font-family:Oswald;font-size:1.5rem;color:var(--accent)">' + s.points.toFixed(1) + ' pts</div>';
                 h += '<div style="font-size:0.85rem;color:var(--text3)">' + s.record + '</div>';
                 h += '</div></div>';
@@ -1946,6 +2023,12 @@
             h += '</select>';
             h += '</div></div>';
             
+            var draftSeason = data.seasons[draftYear];
+            if (draftSeason && !seasonComplete(draftSeason)) {
+                h += '<div class="season-note">⏳ The ' + draftYear + ' season is in progress, so these grades only cover games through Week '
+                   + draftSeason.season_status.current_week + '. They will change, and they stay out of the Record Book and career draft stats until the season ends.</div>';
+            }
+
             if (draftViewMode === 'scores') {
                 // DRAFT SCORES VIEW
                 h += renderDraftScoresView(draft, picks, teamGrades, draftYear, numTeams, numRounds, isKeeperDraft);
@@ -2215,7 +2298,7 @@
             h += '<div style="background:var(--bg2);padding:1rem;border-radius:8px">';
             h += '<div style="font-weight:600;color:var(--accent);margin-bottom:0.5rem">📊 Value Over Replacement (VOR)</div>';
             h += '<div style="font-size:0.8rem">VOR = Player Points − Replacement Level</div>';
-            h += '<div style="font-size:0.75rem;color:var(--text3);margin-top:0.25rem">Replacement: QB18, RB30, WR36, TE14</div>';
+            h += '<div style="font-size:0.75rem;color:var(--text3);margin-top:0.25rem">Replacement: QB18, RB30, WR' + (draft.wr_replacement_rank || 36) + ', TE14</div>';
             h += '</div>';
             
             // Step 4
@@ -2601,7 +2684,9 @@
         }
         
         // Card functions with descriptions
-        function recordCardWithDesc(icon, title, desc, records, pri, sec, val, bad, currentYear) {
+        // ruleImpacted: the card measures something the 3-WR lineup changes, so entries from
+        // those seasons get the 3WR marker.
+        function recordCardWithDesc(icon, title, desc, records, pri, sec, val, bad, currentYear, ruleImpacted) {
             var h = '<div class="card"><div class="card-header">' + icon + ' ' + title + '</div>';
             h += '<div style="padding:0.5rem 1rem;font-size:0.75rem;color:var(--text3);background:var(--bg2);border-bottom:1px solid var(--border)">' + desc + '</div>';
             h += '<div class="card-body" style="padding:0">';
@@ -2614,6 +2699,7 @@
                     var recordYear = r.year || '';
                     var isCurrentYear = r.year == currentYear;
                     var yearIndicator = isCurrentYear ? ' <span class="current-year-badge">★</span>' : '';
+                    if (ruleImpacted) yearIndicator += ruleBadge(r.year);
                     h += '<div class="record-row record-row-item" data-managers="'+mgrs+'" data-year="'+recordYear+'"><div class="rank'+rc+'">'+(i+1)+'</div><div><div class="record-primary manager-name">'+pri(r)+yearIndicator+'</div><div class="record-secondary manager-name">'+sec(r)+'</div></div><div class="record-value'+(bad?' bad':'')+'">'+val(r)+'</div></div>';
                 });
             }
