@@ -101,6 +101,17 @@
         .modal-header h3{font-family:'Oswald',sans-serif}
         .modal-close{background:none;border:none;color:var(--text2);font-size:1.5rem;cursor:pointer}
         .modal-body{padding:1rem}
+        .record-expand{cursor:pointer}
+        .record-expand:hover,.record-expand:focus-visible{color:var(--accent);outline:none}
+        .record-expand .expand-hint{margin-left:auto;font-family:'Barlow',sans-serif;font-size:0.75rem;text-transform:none;color:var(--text3)}
+        .record-expand:hover .expand-hint,.record-expand:focus-visible .expand-hint{color:var(--accent)}
+        .record-list-desc{font-size:0.8rem;color:var(--text3);margin-bottom:0.75rem}
+        .record-list-rows{border:1px solid var(--border);border-radius:8px;overflow:hidden}
+        .record-pager{display:flex;flex-wrap:wrap;gap:0.4rem;justify-content:center;padding-top:1rem}
+        .record-pager button{padding:0.4rem 0.8rem;border-radius:6px;font-family:'Barlow Condensed',sans-serif;font-size:0.85rem;font-weight:600;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--text2)}
+        .record-pager button:hover{border-color:var(--accent);color:var(--accent)}
+        .record-pager button.active{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+        .record-pager-note{width:100%;text-align:center;font-size:0.75rem;color:var(--text3)}
         .clickable-row:hover{background:var(--bg4)}
         .clickable-row:hover td{background:var(--bg4)}
         .matchup-score{display:flex;justify-content:space-around;text-align:center;margin-bottom:1rem}
@@ -932,6 +943,7 @@
         document.onkeydown = function(e) { if (e.key === 'Escape') closeModal(); };
         
         function renderRecords() {
+            RECORD_LISTS = [];
             var r = data.records;
             if (!r) { document.getElementById('main').innerHTML = '<p style="text-align:center;padding:2rem;color:var(--text2)">No records data. Re-run fetch_league_data_v3.py to generate records.</p>'; return; }
             var seasonal = r.seasonal;
@@ -1079,6 +1091,7 @@
                     });
                 }
                 
+                window.applyRecordFilters = applyFilters;
                 if (managerFilter) {
                     managerFilter.onchange = applyFilters;
                 }
@@ -2683,25 +2696,67 @@
             return h;
         }
         
+        // Record Book cards show the top RECORD_CARD_ROWS; clicking a card's header opens the
+        // whole list in the modal, RECORD_PAGE_SIZE rows per page.
+        var RECORD_CARD_ROWS = 10, RECORD_PAGE_SIZE = 50;
+        var RECORD_LISTS = [];
+
+        function recordRowHtml(cfg, r, i) {
+            var rc = i<3 ? ' r'+(i+1) : '';
+            var mgrs = (r.manager || '') + ',' + (r.winner || '') + ',' + (r.loser || '');
+            var recordYear = r.year || '';
+            var yearIndicator = r.year == cfg.currentYear ? ' <span class="current-year-badge">★</span>' : '';
+            if (cfg.ruleImpacted) yearIndicator += ruleBadge(r.year);
+            return '<div class="record-row record-row-item" data-managers="'+mgrs+'" data-year="'+recordYear+'"><div class="rank'+rc+'">'+(i+1)+'</div><div><div class="record-primary manager-name">'+cfg.pri(r)+yearIndicator+'</div><div class="record-secondary manager-name">'+cfg.sec(r)+'</div></div><div class="record-value'+(cfg.bad?' bad':'')+'">'+cfg.val(r)+'</div></div>';
+        }
+
+        function openRecordList(id, page) {
+            var cfg = RECORD_LISTS[id];
+            if (!cfg) return;
+            page = page || 0;
+            var total = cfg.records.length;
+            var pages = Math.ceil(total / RECORD_PAGE_SIZE);
+            var start = page * RECORD_PAGE_SIZE, end = Math.min(total, start + RECORD_PAGE_SIZE);
+            var h = '<div class="record-list-desc">' + cfg.desc + '<br>Showing ' + (start+1) + '–' + end + ' of ' + total + '</div>';
+            h += '<div class="record-list-rows">';
+            for (var i = start; i < end; i++) h += recordRowHtml(cfg, cfg.records[i], i);
+            h += '</div>';
+            if (pages > 1) {
+                h += '<div class="record-pager">';
+                for (var p = 0; p < pages; p++) {
+                    var a = p * RECORD_PAGE_SIZE + 1, b = Math.min(total, (p + 1) * RECORD_PAGE_SIZE);
+                    h += '<button type="button"' + (p === page ? ' class="active" aria-current="page"' : '') + ' onclick="openRecordList(' + id + ',' + p + ')">' + a + '–' + b + '</button>';
+                }
+                h += '</div>';
+            }
+            document.getElementById('modalTitle').innerHTML = cfg.icon + ' ' + cfg.title;
+            document.getElementById('modalBody').innerHTML = h;
+            var modal = document.getElementById('modal');
+            modal.classList.add('show');
+            var content = modal.querySelector('.modal-content');
+            if (content) content.scrollTop = 0;
+            if (window.applyRecordFilters) window.applyRecordFilters();
+        }
+
         // Card functions with descriptions
         // ruleImpacted: the card measures something the 3-WR lineup changes, so entries from
         // those seasons get the 3WR marker.
         function recordCardWithDesc(icon, title, desc, records, pri, sec, val, bad, currentYear, ruleImpacted) {
-            var h = '<div class="card"><div class="card-header">' + icon + ' ' + title + '</div>';
+            var cfg = {icon: icon, title: title, desc: desc, records: records || [], pri: pri, sec: sec, val: val, bad: bad, currentYear: currentYear, ruleImpacted: ruleImpacted};
+            var id = RECORD_LISTS.push(cfg) - 1;
+            var more = cfg.records.length > RECORD_CARD_ROWS;
+            var h = '<div class="card">';
+            if (more) {
+                h += '<div class="card-header record-expand" role="button" tabindex="0" title="See the full list" onclick="openRecordList(' + id + ')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openRecordList(' + id + ')}">' + icon + ' ' + title + '<span class="expand-hint">All ' + cfg.records.length + ' ›</span></div>';
+            } else {
+                h += '<div class="card-header">' + icon + ' ' + title + '</div>';
+            }
             h += '<div style="padding:0.5rem 1rem;font-size:0.75rem;color:var(--text3);background:var(--bg2);border-bottom:1px solid var(--border)">' + desc + '</div>';
             h += '<div class="card-body" style="padding:0">';
-            if (!records || records.length === 0) {
+            if (!cfg.records.length) {
                 h += '<div style="padding:1rem;color:var(--text3)">No data</div>';
             } else {
-                records.forEach(function(r, i) {
-                    var rc = i<3 ? ' r'+(i+1) : '';
-                    var mgrs = (r.manager || '') + ',' + (r.winner || '') + ',' + (r.loser || '');
-                    var recordYear = r.year || '';
-                    var isCurrentYear = r.year == currentYear;
-                    var yearIndicator = isCurrentYear ? ' <span class="current-year-badge">★</span>' : '';
-                    if (ruleImpacted) yearIndicator += ruleBadge(r.year);
-                    h += '<div class="record-row record-row-item" data-managers="'+mgrs+'" data-year="'+recordYear+'"><div class="rank'+rc+'">'+(i+1)+'</div><div><div class="record-primary manager-name">'+pri(r)+yearIndicator+'</div><div class="record-secondary manager-name">'+sec(r)+'</div></div><div class="record-value'+(bad?' bad':'')+'">'+val(r)+'</div></div>';
-                });
+                cfg.records.slice(0, RECORD_CARD_ROWS).forEach(function(r, i) { h += recordRowHtml(cfg, r, i); });
             }
             h += '</div></div>';
             return h;
